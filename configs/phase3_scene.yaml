@@ -1,0 +1,46 @@
+# Phase 3: End-to-end scene training configuration.
+# Warm-initialized from Phase 1 object checkpoint.
+# Uses lower learning rate for fine-tuning.
+
+training:
+  batch_size: 2
+  grad_accum: 8
+  lr: 3.0e-4       # base LR (scene_lr will be 10x lower)
+  scene_lr: 3.0e-5 # actual LR for Phase 3 fine-tuning
+  min_lr: 1.0e-6
+  warmup_steps: 500
+  max_steps: 100000
+  clip_grad: 1.0
+  ema_decay: 0.9995
+  eval_interval: 5000
+  save_interval: 5000
+  checkpoint_dir: checkpoints/phase3
+
+model:
+  # Match Phase 1 model architecture exactly for weight loading
+  n_anchors: 256
+  anchor_dim: 384
+  feature_dim: 64
+  n_anchor_layers: 6
+  max_scale: 0.3
+  k_neighbors: 8
+  max_objects: 20
+  # Scene decomposer uses more object classes for 3D-FRONT
+  n_classes: 40
+
+losses:
+  lambda_sdf: 1.0
+  lambda_eikonal: 0.05   # lower weight in scene phase
+  lambda_coverage: 0.3
+  lambda_diversity: 0.1
+  lambda_normal: 0.1
+  lambda_silhouette: 0.2
+  silhouette_warmup_step: 10000
+
+data:
+  image_size: 512
+  sdf_resolution: 64
+  n_surface_pts: 2048
+  num_workers: 8
+  train_scene_shards: "data/scene_train/scene-{000000..000099}.tar"
+  val_scene_shards: "data/scene_val/scene-{000000..000009}.tar"

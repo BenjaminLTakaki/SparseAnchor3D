@@ -1,0 +1,33 @@
+# Phase 1: Object-only training configuration.
+# Inherits defaults from base.yaml; overrides are listed here.
+
+training:
+  batch_size: 4
+  grad_accum: 4
+  lr: 3.0e-4
+  min_lr: 1.0e-6
+  warmup_steps: 1000
+  max_steps: 100000
+  clip_grad: 1.0
+  ema_decay: 0.999
+  eval_interval: 2000
+  save_interval: 5000
+  checkpoint_dir: checkpoints/phase1
+
+losses:
+  lambda_sdf: 1.0
+  lambda_eikonal: 0.1
+  lambda_coverage: 0.5
+  lambda_diversity: 0.2
+  lambda_normal: 0.2
+  lambda_silhouette: 0.3
+  # Silhouette loss is added after step 20k
+  silhouette_warmup_step: 20000
+
+data:
+  image_size: 448   # 448 = 32 * 14 (multiple of DINOv2 patch size)
+  sdf_resolution: 64
+  n_surface_pts: 2048
+  num_workers: 8
+  train_shards: "data/train/obj-{000000..000099}.tar"
+  val_shards: "data/val/obj-{000000..000009}.tar"

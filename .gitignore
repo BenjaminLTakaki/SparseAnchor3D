@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.eggs/
+*.egg-info/
+dist/
+build/
+
+# Data and renders (too large for git)
+data/
+renders/
+checkpoints/
+*.tar
+*.npy
+*.npz
+*.glb
+*.obj
+*.ply
+
+# Exceptions: small test fixtures are OK
+!tests/fixtures/*.npy
+
+# Logs
+wandb/
+runs/
+logs/
+*.log
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env
+.env
+*.env
+venv/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+*.suo
+*.user

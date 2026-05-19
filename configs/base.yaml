@@ -1,0 +1,39 @@
+model:
+  n_anchors: 256
+  anchor_dim: 384
+  feature_dim: 64
+  n_anchor_layers: 6
+  max_scale: 0.3
+  k_neighbors: 8
+  max_objects: 20
+
+training:
+  batch_size: 2
+  grad_accum: 8
+  lr: 3.0e-4
+  min_lr: 1.0e-6
+  warmup_steps: 1000
+  max_steps: 200000
+  clip_grad: 1.0
+  ema_decay: 0.999
+  eval_interval: 2000
+  save_interval: 5000
+  checkpoint_dir: checkpoints/phase1
+
+losses:
+  lambda_sdf: 1.0
+  lambda_eikonal: 0.1
+  lambda_coverage: 0.5
+  lambda_diversity: 0.2
+  lambda_normal: 0.2
+  lambda_silhouette: 0.3
+  silhouette_warmup_step: 20000
+
+data:
+  image_size: 512
+  sdf_resolution: 64
+  n_surface_pts: 2048
+  num_workers: 8
+  train_shards: "data/train/obj-{000000..000099}.tar"
+  val_shards: "data/val/obj-{000000..000009}.tar"
+  train_scene_shards: "data/scene_train/scene-{000000..000099}.tar"

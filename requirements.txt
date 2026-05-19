@@ -1,0 +1,19 @@
+torch>=2.2.0
+torchvision>=0.17.0
+transformers>=4.38.0
+accelerate>=0.27.0
+bitsandbytes>=0.43.0
+webdataset>=0.2.86
+trimesh>=4.0.0
+scikit-image>=0.22.0
+wandb>=0.16.0
+omegaconf>=2.3.0
+tqdm>=4.66.0
+numpy>=1.26.0
+pillow>=10.0.0
+einops>=0.7.0
+scipy>=1.12.0
+safetensors>=0.4.0
+
+# nvdiffrast (differentiable rasterization for silhouette loss):
+# pip install git+https://github.com/NVlabs/nvdiffrast.git
