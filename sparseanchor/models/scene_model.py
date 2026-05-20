@@ -209,31 +209,41 @@ class SparseAnchor3DModel(nn.Module):
         scene_pred = self.scene_decomposer(patch_tokens)
         # pred_logits [B, Q, C+1], pred_boxes [B, Q, 6], pred_masks [B, Q, N]
 
-        # 4. Per-object anchor generation
+        # 4. Per-object anchor generation — all Q slots in one batched call.
         pred_boxes = scene_pred["pred_boxes"]     # [B, Q, 6]
         pred_masks = scene_pred["pred_masks"]     # [B, Q, N]
+        Q = self.max_objects
         N_patches = patch_tokens.shape[1]
 
-        object_anchors: List[Dict[str, torch.Tensor]] = []
+        # Build masked features for every slot: [B, Q, N, 768]
+        # masked_all[b, q, n, :] = patch_tokens[b, n, :] * pred_masks[b, q, n]
+        patch_exp = patch_tokens.unsqueeze(1).expand(-1, Q, -1, -1)  # [B, Q, N, 768]
+        masked_all = patch_exp * pred_masks.unsqueeze(-1)             # [B, Q, N, 768]
 
-        for q in range(self.max_objects):
-            obj_bbox = pred_boxes[:, q, :]     # [B, 6]
-            obj_mask = pred_masks[:, q, :]     # [B, N]
+        # Single generator forward on (B*Q) "images"
+        masked_flat = masked_all.reshape(B * Q, N_patches, -1)        # [B*Q, N, 768]
+        bbox_flat = pred_boxes.reshape(B * Q, 6)                      # [B*Q, 6]
 
-            # Soft-mask the patch tokens for this object slot
-            masked_feats = patch_tokens * obj_mask.unsqueeze(-1)  # [B, N, 768]
+        pos_flat, scale_flat, feat_flat = self.anchor_generator(
+            image_features=masked_flat,
+            object_bbox_3d=bbox_flat,
+        )
+        # pos_flat  [B*Q, K, 3]  →  [B, Q, K, 3]
+        # scale_flat [B*Q, K, 1] →  [B, Q, K, 1]
+        # feat_flat  [B*Q, K, F] →  [B, Q, K, F]
+        pos_bq   = pos_flat.reshape(B, Q, self.n_anchors, 3)
+        scale_bq = scale_flat.reshape(B, Q, self.n_anchors, 1)
+        feat_bq  = feat_flat.reshape(B, Q, self.n_anchors, -1)
 
-            anchor_pos, anchor_scale, anchor_feat = self.anchor_generator(
-                image_features=masked_feats,
-                object_bbox_3d=obj_bbox,
-            )
-
-            object_anchors.append({
-                "anchor_pos": anchor_pos,       # [B, K, 3]
-                "anchor_scale": anchor_scale,   # [B, K, 1]
-                "anchor_feat": anchor_feat,     # [B, K, F]
-                "object_mask": obj_mask,        # [B, N]
-            })
+        object_anchors: List[Dict[str, torch.Tensor]] = [
+            {
+                "anchor_pos":   pos_bq[:, q],    # [B, K, 3]
+                "anchor_scale": scale_bq[:, q],  # [B, K, 1]
+                "anchor_feat":  feat_bq[:, q],   # [B, K, F]
+                "object_mask":  pred_masks[:, q], # [B, N]
+            }
+            for q in range(Q)
+        ]
 
         # 5. SDF decoding (optional, only if query points provided)
         sdf_values: Optional[torch.Tensor] = None

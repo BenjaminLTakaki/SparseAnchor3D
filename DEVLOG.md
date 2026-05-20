@@ -44,6 +44,9 @@ Blueprint estimated ~80M for the anchor generator. Actual: 14.8M. The math for 6
 **Note on 0.047 gradient norm:**
 This is not 1.0 (the Eikonal target), but it's non-zero and trainable. The remaining suppression comes from the kNN operation being non-differentiable through anchor selection — gradients only flow through the distance-weighted blending path, not through which anchors were chosen. This is a known property of kNN-based methods, not a bug. Gradient norm grows toward 1.0 as the SDF learns.
 
+**What this teaches us about the architecture:**
+Initialization interacts with the kNN bottleneck in a multiplicative way: if either the feature inputs or the output head are near-zero at init, the decoder becomes constant, its gradients vanish, and the eikonal loss locks at 1.0 with no recovery path. The fix is minimal — Kaiming throughout, zero-init only for the head whose default output is semantically meaningful (scale_head: sigmoid(0) = 0.5). This principle generalises: any head whose zero-output is a valid default should be zero-inited; all others should start with Kaiming.
+
 ---
 
 ## Session 3 — Surface-restricted eikonal
@@ -132,6 +135,9 @@ Key difference: **eikonal spikes 0.65-0.66 at steps 1400-2000**, sustained for ~
 - *Smooth objects (spheres, rounded furniture)*: eikonal converges cleanly, no violations.
 - *Sharp objects (boxes, table legs, shelf edges)*: sustained low-level eikonal violations in corner regions. Does not prevent correct zero-level-set (marching cubes still works), but normals near edges will be slightly off.
 - Mitigation: higher `lam_eik` pushes the network to smooth corners (implicit regularization). This is a known tradeoff in neural SDFs.
+
+**What this teaches us about the architecture:**
+The architecture has a structural asymmetry: it learns smooth geometry easily and sharp geometry with effort. This is not a failure — indoor furniture is predominantly smooth (sofas, tables, lamps), and the 3D-FUTURE dataset reflects that. The box result tells us where the model will struggle: thin shelf edges, table legs, sharp cabinet corners. The mitigation is not to fix the architecture but to use the eikonal weight as a smoothness dial and document the tradeoff honestly in the ablation. A follow-up direction (post-Phase 1) is replacing kNN with a differentiable soft-kNN or a learned sparse aggregation that can propagate gradient through anchor selection — this would address the root cause rather than the symptom.
 
 ---
 

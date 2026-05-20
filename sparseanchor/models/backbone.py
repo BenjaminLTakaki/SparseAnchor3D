@@ -7,8 +7,9 @@ arbitrary rectangular inputs.
 
 from __future__ import annotations
 
+import contextlib
 import math
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -49,6 +50,11 @@ class DINOv2Backbone(nn.Module):
             self.dino.eval()
 
         self._frozen = freeze
+        # Cache interpolated pos embeds keyed by (h_patches, w_patches) so we
+        # never allocate a new nn.Parameter on every forward pass.
+        # Assumes uniform image_size across calls (true for DataLoader batches;
+        # add LRU eviction if using arbitrary-resolution inference).
+        self._pos_embed_cache: Dict[Tuple[int, int], torch.Tensor] = {}
 
     # ------------------------------------------------------------------
     # Positional embedding interpolation
@@ -128,16 +134,26 @@ class DINOv2Backbone(nn.Module):
         h_p = H // self.patch_size
         w_p = W // self.patch_size
 
-        # Temporarily patch the positional embedding for non-square / non-default sizes
-        orig_pos_embed = self.dino.pos_embed  # [1, 1+n_reg+n_patch, D]
-        new_pos_embed = self._interpolate_pos_embed(orig_pos_embed, h_p, w_p)
+        cache_key = (h_p, w_p)
+        if cache_key not in self._pos_embed_cache:
+            with torch.no_grad():
+                self._pos_embed_cache[cache_key] = self._interpolate_pos_embed(
+                    self.dino.pos_embed, h_p, w_p
+                )
 
-        # Monkey-patch temporarily (no-grad context)
-        with torch.no_grad() if self._frozen else torch.enable_grad():
-            self.dino.pos_embed = nn.Parameter(new_pos_embed, requires_grad=False)
+        new_embed = self._pos_embed_cache[cache_key]
+        orig_data = self.dino.pos_embed.data
+
+        # Swap pos_embed data in-place (avoids allocating new Parameter objects).
+        # Restore immediately after the forward call.
+        ctx = torch.no_grad() if self._frozen else contextlib.nullcontext()
+        with ctx:
+            needs_swap = new_embed.shape != orig_data.shape
+            if needs_swap:
+                self.dino.pos_embed.data = new_embed
             out = self.dino.forward_features(image)
-            # Restore
-            self.dino.pos_embed = nn.Parameter(orig_pos_embed, requires_grad=False)
+            if needs_swap:
+                self.dino.pos_embed.data = orig_data
 
         # DINOv2 returns a dict; extract x_norm_patchtokens
         if isinstance(out, dict):

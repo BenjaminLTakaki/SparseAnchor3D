@@ -52,7 +52,7 @@ except ImportError:
 
 # Project imports
 from sparseanchor.models.scene_model import SparseAnchor3DModel
-from sparseanchor.losses.sdf_losses import sdf_loss, eikonal_loss, normal_loss
+from sparseanchor.losses.sdf_losses import sdf_loss, normal_loss
 from sparseanchor.losses.anchor_losses import total_anchor_loss, silhouette_loss
 from sparseanchor.data.dataset import create_object_dataloader
 from sparseanchor.geometry.marching_cubes import extract_mesh
@@ -306,6 +306,9 @@ def compute_loss(
         near_sigma=0.02,
     )
 
+    # requires_grad must survive into the SDF decoder; verify before forward.
+    assert query_pts.requires_grad, "query_pts must have requires_grad=True for eikonal/normal losses"
+
     # Forward pass (object mode: use first slot only)
     outputs = model(image, query_points=query_pts)
     anchors = outputs["object_anchors"][0]   # first object slot
@@ -319,15 +322,18 @@ def compute_loss(
     # Losses
     l_sdf = sdf_loss(pred_sdf_vals, gt_sdf_vals)
 
-    # Eikonal: re-evaluate with grad-enabled points
-    pts_for_eikonal = query_pts  # already has requires_grad=True
-    sdf_for_eikonal = model.sdf_decoder(
-        pts_for_eikonal,
-        anchors["anchor_pos"],
-        anchors["anchor_scale"],
-        anchors["anchor_feat"],
-    )
-    l_eik = eikonal_loss(pts_for_eikonal, sdf_for_eikonal)
+    # Single gradient computation serves both eikonal and normal losses.
+    # pred_sdf_vals already depends on query_pts (requires_grad=True).
+    # create_graph=True keeps the grad in the computation graph so both
+    # l_eik and l_norm backprop through it. retain_graph defaults to True
+    # when create_graph=True, so l_sdf can also backprop through pred_sdf_vals.
+    sdf_grad = torch.autograd.grad(
+        pred_sdf_vals.sum(), query_pts, create_graph=True
+    )[0]  # [B, P, 3]
+    assert sdf_grad.requires_grad, "sdf_grad must be in-graph for eikonal/normal losses"
+
+    # Eikonal: (||∇SDF|| - 1)² over all query points
+    l_eik = ((sdf_grad.norm(dim=-1) - 1.0) ** 2).mean()
 
     # Anchor losses
     l_anc = total_anchor_loss(
@@ -337,20 +343,6 @@ def compute_loss(
         lambda_coverage=cfg.losses.lambda_coverage,
         lambda_diversity=cfg.losses.lambda_diversity,
     )
-
-    # Normal loss (approximate normals via finite differences on pred SDF)
-    # Compute gradient of SDF as normal predictor
-    with torch.enable_grad():
-        pts_norm = query_pts.detach().requires_grad_(True)
-        sdf_norm = model.sdf_decoder(
-            pts_norm,
-            anchors["anchor_pos"].detach(),
-            anchors["anchor_scale"].detach(),
-            anchors["anchor_feat"].detach(),
-        )
-        grad = torch.autograd.grad(
-            sdf_norm.sum(), pts_norm, create_graph=False
-        )[0]  # [B, P, 3]
 
     # GT normals: gradient of GT SDF grid (approximated via finite diff)
     with torch.no_grad():
@@ -366,8 +358,11 @@ def compute_loss(
             gt_grads.append((sdf_p - sdf_m) / (2 * eps))
         gt_normals = torch.stack(gt_grads, dim=-1)  # [B, P, 3]
 
+    # Normal loss: sdf_grad stays in-graph so gradient flows back through the
+    # SDF values to decoder weights and anchor parameters. Detaching would zero
+    # out all gradient signal from l_norm (the loss would be a constant).
     l_norm = normal_loss(
-        pred_normals=grad,
+        pred_normals=sdf_grad,
         gt_normals=gt_normals,
         gt_sdf=gt_sdf_vals,
     )
